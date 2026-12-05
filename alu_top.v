@@ -7,6 +7,7 @@
 // Description : Top-level ALU integration module.
 //               Synchronizes switch inputs,
 //               executes the selected ALU operation,
+//               registers the 6-bit result and carry-out,
 //               and displays the result on LEDs
 //               and the seven-segment display.
 //
@@ -18,12 +19,13 @@
 //====================================================
 module alu_top 
 (
-    input wire CLOCK_50,
+    input  wire       CLOCK_50,
 
-    input wire [9:0] SW,
-    input wire [1:0] KEY,
+    input  wire [9:0] SW,
+    input  wire [1:0] KEY,
 
     output wire [9:0] LEDR,
+    output wire       Cout,
 
     output wire [6:0] HEX0,
     output wire [6:0] HEX1,
@@ -43,24 +45,26 @@ module alu_top
 wire [2:0] A_sync;       // Synchronized operand A
 wire [2:0] B_sync;       // Synchronized operand B
 wire [1:0] ALUOP_sync;   // Synchronized operation select
-wire enable_sync;        // Synchronized enable signal
+wire       enable_sync;  // Synchronized enable signal
 
 // ALU outputs
 //
 // Each ALU module computes its result in parallel.
-// The selected result is loaded into dout_reg.
+// The selected result is loaded into dout_reg and cout_reg.
 
 wire [5:0] compare_out;  // Comparison result
 wire [5:0] shift_out;    // Shift operation result
 wire [5:0] add_out;      // Addition result
+wire       add_cout;     // Addition carry-out (bit 2 into bit 3)
 wire [5:0] mult_out;     // Multiplication result
 
-// Registered output
+// Registered outputs
 //
-// Holds the selected ALU result.
-// Updates on the rising edge of CLOCK_50.
+// Hold the selected ALU result and carry-out.
+// Update on the rising edge of CLOCK_50.
 
 reg [5:0] dout_reg;
+reg       cout_reg;
 
 // Synchronized reset signal
 wire [0:0] reset_sync;
@@ -87,6 +91,7 @@ synchronizer sync_reset
     .async_in(KEY[0]),
     .sync_out(reset_sync)
 );
+
 // Synchronize operand A
 
 synchronizer #(.WIDTH(3))
@@ -153,13 +158,14 @@ shift_unit shift0
 
 // Adder Unit
 //
-// Computes the sum of operands A and B.
+// Computes the sum and carry-out of operands A and B.
 
 adder_unit add0
 (
     .A(A_sync),
     .B(B_sync),
-    .sum(add_out)
+    .sum(add_out),
+    .cout(add_cout)
 );
 
 // Multiplier Unit
@@ -175,16 +181,19 @@ multiplier_shift_add mult0
 );
 
 
-// Register the selected ALU result
+// Register the selected ALU result and carry-out
 
 always @(posedge CLOCK_50)
 begin
 
-    // Active-low reset button
+    // Active-low synchronous reset clears both registers
     if (!reset_sync[0])
+    begin
         dout_reg <= 6'd0;
+        cout_reg <= 1'b0;
+    end
 
-    // Update output when enable is asserted
+    // Update outputs when enable is asserted
     else if (enable_sync)
     begin
 
@@ -193,23 +202,38 @@ begin
 
             // Compare operation
             2'b00:
+            begin
                 dout_reg <= compare_out;
+                cout_reg <= 1'b0;
+            end
 
             // Shift operation
             2'b01:
+            begin
                 dout_reg <= shift_out;
+                cout_reg <= 1'b0;
+            end
 
             // Addition operation
             2'b10:
+            begin
                 dout_reg <= add_out;
+                cout_reg <= add_cout;
+            end
 
             // Multiplication operation
             2'b11:
+            begin
                 dout_reg <= mult_out;
+                cout_reg <= 1'b0;
+            end
 
             // Default safe state
             default:
+            begin
                 dout_reg <= 6'd0;
+                cout_reg <= 1'b0;
+            end
 
         endcase
 
@@ -269,11 +293,13 @@ seg7_decoder shift_hex5
     .bin({3'b000,dout_reg[5]}),
     .seg(bit5_seg)
 );
-// LED assignments
+
+// Output and LED assignments
 //
 // LEDs mirror the switch inputs as
 // specified in the project handout.
 
+assign Cout      = cout_reg;
 assign LEDR[9]   = SW[9];
 assign LEDR[8:7] = SW[8:7];
 assign LEDR[6:4] = SW[6:4];
